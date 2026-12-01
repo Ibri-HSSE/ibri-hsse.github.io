@@ -628,7 +628,11 @@ function renderResults() {
   const S = R && R.S, wq = S ? Math.round(S.w_qual * 100) : 55, wn = S ? Math.round(S.w_quan * 100) : 25, wi = S ? Math.round(S.w_init * 100) : 20;
   let el = $("#sv-dashboard");
   if (!need(el)) {
-    const champ = R.byT[0];
+    // Monthly HSSE Champion tile: these people are never shown as champion (their scores stay in every table)
+    const CHAMP_EXCLUDE = ["Mohammed Said Al Yaqoubi", "Harith Al Yarabi", "HSE Support Ibri"];
+    const words = (n) => lc(xtrim(String(n))).split(" ").filter(Boolean);
+    const excluded = (n) => { const w = words(n); return CHAMP_EXCLUDE.some(x => words(x).every(t => w.includes(t))); };
+    const champ = R.byT.find(p => !excluded(p.name)) || { name: "-", total: 0 };
     const t8 = (list, key, max, mid) => list.slice(0, 8).map((p, i) => `<tr class="${i === 0 ? "top1" : ""}"><td class="rank">${i + 1}</td><td>${esc(p.name)}</td><td>${bar(p[key], max)}</td><td class="n">${mid(p)}</td><td class="n score">${f1(p[key])}</td></tr>`).join("");
     el.innerHTML = `
     <div class="kpis"><div class="kpi"><span class="v">${R.cases.filter(c => c.counted).length}</span><span class="l">Cases raised</span></div>
