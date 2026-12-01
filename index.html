@@ -630,7 +630,7 @@ function renderResults() {
   if (!need(el)) {
     // Monthly HSSE Champion tile: these people are never shown as champion (their scores stay in every table)
     const CHAMP_EXCLUDE = ["Mohammed Said Al Yaqoubi", "Harith Al Yarabi", "HSE Support Ibri"];
-    const words = (n) => lc(xtrim(String(n))).split(" ").filter(Boolean);
+    const words = (n) => String(n).normalize("NFKC").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);   // ignores hidden spaces, hyphens, dots
     const excluded = (n) => { const w = words(n); return CHAMP_EXCLUDE.some(x => words(x).every(t => w.includes(t))); };
     const champ = R.byT.find(p => !excluded(p.name)) || { name: "-", total: 0 };
     const t8 = (list, key, max, mid) => list.slice(0, 8).map((p, i) => `<tr class="${i === 0 ? "top1" : ""}"><td class="rank">${i + 1}</td><td>${esc(p.name)}</td><td>${bar(p[key], max)}</td><td class="n">${mid(p)}</td><td class="n score">${f1(p[key])}</td></tr>`).join("");
