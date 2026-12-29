@@ -297,19 +297,30 @@ const colNum = (ref) => { let n = 0; for (const ch of ref.replace(/\d+/g, "")) n
 const colName = (n) => { let s = ""; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };
 const tags = (el, n) => el.getElementsByTagNameNS("*", n);
 const RELNS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-const rid = (s) => s.getAttributeNS(RELNS, "id") || s.getAttribute("r:id");
+const rid = (s) => { const v = s.getAttributeNS(RELNS, "id") || s.getAttribute("r:id"); if (v) return v;
+  for (const a of s.attributes) if (a.localName === "id") return a.value; return null; };   // any namespace (Strict OOXML, other prefixes)
+const zfile = (zip, p) => zip.file(p) || zip.file(new RegExp("^" + p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$", "i"))[0] || null;   // case-insensitive
 function textOf(el) { let t = ""; for (const x of tags(el, "t")) { if (x.parentNode && x.parentNode.localName === "rPh") continue; t += x.textContent; } return unx(t); }
 async function readXlsx(buf) {
   const zip = await JSZip.loadAsync(buf);
-  const wbx = parseXML(await zip.file("xl/workbook.xml").async("string"));
-  const rels = parseXML(await zip.file("xl/_rels/workbook.xml.rels").async("string"));
-  const relMap = {}; for (const r of tags(rels, "Relationship")) relMap[r.getAttribute("Id")] = r.getAttribute("Target");
-  const sheets = [...tags(wbx, "sheet")].map(s => ({ name: s.getAttribute("name"), rid: rid(s) }));
-  const pick = sheets.find(s => lc(s.name.trim()) === "searchresult") || sheets[0];
-  let path = relMap[pick.rid]; path = path.startsWith("/") ? path.slice(1) : "xl/" + path;
+  const wbf = zfile(zip, "xl/workbook.xml");
+  if (!wbf) throw new Error("This file isn't a normal Excel workbook. Open it in Excel and use Save As › Excel Workbook (.xlsx), then load it again.");
+  const wbx = parseXML(await wbf.async("string"));
+  const rf = zfile(zip, "xl/_rels/workbook.xml.rels");
+  const relMap = {}; if (rf) for (const r of tags(parseXML(await rf.async("string")), "Relationship")) relMap[r.getAttribute("Id")] = r.getAttribute("Target");
+  const sheets = [...tags(wbx, "sheet")].map(s => ({ name: s.getAttribute("name") || "", rid: rid(s) }));
+  const pi = Math.max(0, sheets.findIndex(s => lc(s.name.trim()) === "searchresult")), pick = sheets[pi] || { rid: null };
+  const resolve = (t) => t.startsWith("/") ? t.slice(1) : ("xl/" + t).replace(/\/\.\//g, "/");
+  let shf = pick.rid && relMap[pick.rid] ? zfile(zip, resolve(relMap[pick.rid])) : null;
+  if (!shf) {   // no usable link to the sheet: take the worksheet in the same position, else the first one
+    const ws = zip.file(/^xl\/worksheets\/[^/]+\.xml$/i).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    shf = ws[pi] || ws[0] || null;
+  }
+  if (!shf) throw new Error("No sheet with data was found in this file. Open it in Excel and use Save As › Excel Workbook (.xlsx), then load it again.");
   let sst = [];
-  if (zip.file("xl/sharedStrings.xml")) sst = [...tags(parseXML(await zip.file("xl/sharedStrings.xml").async("string")), "si")].map(textOf);
-  const sh = parseXML(await zip.file(path).async("string"));
+  const ssf = zfile(zip, "xl/sharedStrings.xml");
+  if (ssf) sst = [...tags(parseXML(await ssf.async("string")), "si")].map(textOf);
+  const sh = parseXML(await shf.async("string"));
   const grid = []; let seq = 0;
   for (const row of tags(sh, "row")) {
     const ri = row.getAttribute("r") ? +row.getAttribute("r") - 1 : seq; seq = ri + 1;
