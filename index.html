@@ -667,10 +667,10 @@ function renderResults() {
     const champ = R.byT.find(p => !champExcluded(p.name)) || { name: "-", total: 0 };
     const t8 = (list, key, max, mid) => list.slice(0, 8).map((p, i) => `<tr class="${i === 0 ? "top1" : ""}"><td class="rank">${i + 1}</td><td>${esc(p.name)}</td><td>${bar(p[key], max)}</td><td class="n">${mid(p)}</td><td class="n score">${f1(p[key])}</td></tr>`).join("");
     el.innerHTML = `
-    <div class="kpis"><div class="kpi"><span class="v">${R.cases.filter(c => c.counted).length}</span><span class="l">Cases raised</span></div>
-      <div class="kpi"><span class="v">${R.actions.filter(a => a.counted).length}</span><span class="l">Actions closed</span></div>
-      <div class="kpi"><span class="v">${R.cases.filter(c => c.swa > 0).length}</span><span class="l">SWA cases</span></div>
-      <div class="kpi"><span class="v">${R.people.length}</span><span class="l">Personnel scored</span></div>
+    <div class="kpis"><div class="kpi"><span class="v">${champ.B || 0}</span><span class="l">Champion · cases raised</span></div>
+      <div class="kpi"><span class="v">${champ.E || 0}</span><span class="l">Champion · actions closed</span></div>
+      <div class="kpi"><span class="v">${champ.swaN || 0}</span><span class="l">Champion · SWA cases</span></div>
+      <div class="kpi"><span class="v">${champ.nm || 0}</span><span class="l">Champion · near-misses</span></div>
       <div class="kpi champ"><span class="l">Monthly HSSE Champion${site ? " · " + esc(site) : ""}</span><span class="v">${esc(champ.name)}</span><span class="l">${f1(champ.total)} / 100${R.people.some(p => p.init !== "") ? "" : " · before committee scores"}</span></div></div>
     <div class="grid2">
       <div class="card"><div class="card-head"><h2>Top 8 · Quality</h2><span class="small muted">score / ${wq}</span></div><div class="tbl"><table><thead><tr><th>#</th><th>Person</th><th></th><th class="n">Quality %</th><th class="n">Score</th></tr></thead><tbody>${t8(R.byQ, "L", wq, p => pct1(p.K))}</tbody></table></div></div>
