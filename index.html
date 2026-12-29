@@ -68,7 +68,10 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .chip.ok { background: var(--good-soft); color: var(--good); } .chip.miss { background: var(--warn-soft); color: var(--warn); } .chip.bad { background: var(--bad-soft); color: var(--bad); }
 .banner { display: flex; gap: 10px; align-items: center; padding: 10px 14px; border-radius: var(--radius); background: var(--warn-soft); color: var(--warn); font-size: 14px; }
 .banner.error { background: var(--bad-soft); color: var(--bad); }
-nav.steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 8px; }
+nav.steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto auto; gap: 8px; }
+.linkish { background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; font: inherit; }
+.plantpick { display: flex; gap: 12px; flex-wrap: wrap; }
+.plantpick .field { flex: 1 1 180px; }
 @media (max-width: 640px) { nav.steps { grid-template-columns: 1fr 1fr; } }
 .step { text-align: left; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 14px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--surface); }
 .step b { font-family: var(--display); font-size: 17px; }
@@ -159,6 +162,7 @@ details.isec .inner { padding: 0 16px 16px; display: flex; flex-direction: colum
     <button class="step" data-step="load"><span class="n">STEP 1</span><b>Load data</b><span>Synergi exports</span></button>
     <button class="step" data-step="review"><span class="n">STEP 2</span><b>Manual review</b><span id="stepReviewSub">Your inputs</span></button>
     <button class="step" data-step="results"><span class="n">STEP 3</span><b>Results</b><span>Dashboard &amp; Excel</span></button>
+    <button class="step" data-step="archive" hidden><span class="n">ARCHIVE</span><b>Archive &amp; analysis</b><span>Each plant, every month</span></button>
     <button class="step" data-step="criteria"><span class="n">SETTINGS</span><b>Criteria</b><span>Weights &amp; lists</span></button>
   </nav>
 
@@ -182,6 +186,14 @@ details.isec .inner { padding: 0 16px 16px; display: flex; flex-direction: colum
         <h3>Columns the exports need</h3>
         <p class="small"><b>Case Raised:</b> Carried out by · Case no. · Potential Cause · Case description · Attached by · Immediate action taken · Stop work authority <span class="muted">(Case type optional)</span></p>
         <p class="small"><b>Action Taken:</b> User responsible for action · Action due status · Action description · Action Taken · Action - Attachment attached by · Action no. · Case no.</p>
+        <div class="plantpick">
+          <label class="field" for="plantSel">Plant
+            <select id="plantSel" class="inp"><option value="">Choose the plant…</option><option value="IBRI-IPP">IBRI IPP</option><option value="IBRI-PV">IBRI-PV</option></select>
+          </label>
+          <label class="field" for="monthSel">Month scored
+            <input id="monthSel" type="month" class="inp">
+          </label>
+        </div>
         <label class="field" for="site">Site and period (shown on the dashboard and in the Excel)
           <input id="site" type="text" class="inp" placeholder="e.g. Plant name - October 2026">
         </label>
@@ -212,7 +224,7 @@ details.isec .inner { padding: 0 16px 16px; display: flex; flex-direction: colum
         <button class="tab" role="tab" data-sub="cases" aria-selected="false">Case scoring</button>
         <button class="tab" role="tab" data-sub="actions" aria-selected="false">Action scoring</button>
       </nav>
-      <div class="row"><button id="exportBtn" class="primary" type="button">Download Excel (template format)</button><span id="exportMsg" class="small muted"></span></div>
+      <div class="row"><button id="exportBtn" class="primary" type="button">Download Excel (template format)</button><span id="exportMsg" class="small muted"></span><button id="saveArchBtn" type="button" hidden>Save month to archive</button><span id="saveMsg" class="small muted" role="status"></span></div>
     </div>
     <section class="sv" id="sv-dashboard"></section>
     <section class="sv" id="sv-quality" hidden></section>
@@ -222,6 +234,7 @@ details.isec .inner { padding: 0 16px 16px; display: flex; flex-direction: colum
   </section>
 
   <!-- SETTINGS -->
+  <section class="view" id="view-archive" hidden></section>
   <section class="view" id="view-criteria" hidden></section>
 </div>
 
@@ -247,6 +260,11 @@ if (cfg.s && Math.abs(cfg.s.w_qual - 0.55) < 1e-9 && Math.abs(cfg.s.w_quan - 0.2
 let raw = store.get("raw", { cases: null, actions: null });      // {name, grid}
 let rv = store.get("rv", { cases: {}, actions: {}, people: {} });
 let site = store.get("site", "");
+let plant = store.get("plant", ""), month = store.get("month", "");
+// Monthly HSSE Champion: these people are never shown as champion (their scores stay in every table)
+const CHAMP_EXCLUDE = ["Mohammed Said Al Yaqoubi", "Harith Al Yarabi", "HSE Support Ibri"];
+const champWords = (n) => String(n).normalize("NFKC").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);   // ignores hidden spaces, hyphens, dots
+const champExcluded = (n) => { const w = champWords(n); return CHAMP_EXCLUDE.some(x => champWords(x).every(t => w.includes(t))); };
 let view = store.get("view", "load"), sub = "dashboard", rvFilter = "", rvSection = "causes";
 let rvOnlyCheck = false;
 const saveCfg = () => store.set("cfg", cfg), saveRaw = () => store.set("raw", raw), saveRv = () => store.set("rv", rv);
@@ -451,7 +469,8 @@ let R = null;
 function go(v) {
   view = v; store.set("view", v);
   document.querySelectorAll(".step").forEach(b => b.setAttribute("aria-current", String(b.dataset.step === v)));
-  for (const id of ["load", "review", "results", "criteria"]) $("#view-" + id).hidden = id !== v;
+  for (const id of ["load", "review", "results", "archive", "criteria"]) $("#view-" + id).hidden = id !== v;
+  if (v === "archive" && typeof renderArchive === "function") renderArchive();
   window.scrollTo({ top: 0 });
 }
 document.querySelectorAll(".step").forEach(b => b.addEventListener("click", () => go(b.dataset.step)));
@@ -469,6 +488,7 @@ function renderAll() {
   if (raw.cases && !R.cases.length) msgs.push("No cases were read: check the Case Raised export has the header row first and a “Case no.” column.");
   b.hidden = !msgs.length; b.className = "banner"; b.textContent = msgs.join(" ");
   renderChips(); renderInputs(); renderReview(); renderResults(); renderCriteria();
+  try { renderSaveBtn(); } catch (e) {}
 }
 function renderChips() {
   const c = (k, label) => raw[k] ? `<span class="chip ok">✓ ${label}: ${esc(raw[k].name)}</span>` : `<span class="chip miss">${label} not loaded</span>`;
@@ -628,11 +648,7 @@ function renderResults() {
   const S = R && R.S, wq = S ? Math.round(S.w_qual * 100) : 55, wn = S ? Math.round(S.w_quan * 100) : 25, wi = S ? Math.round(S.w_init * 100) : 20;
   let el = $("#sv-dashboard");
   if (!need(el)) {
-    // Monthly HSSE Champion tile: these people are never shown as champion (their scores stay in every table)
-    const CHAMP_EXCLUDE = ["Mohammed Said Al Yaqoubi", "Harith Al Yarabi", "HSE Support Ibri"];
-    const words = (n) => String(n).normalize("NFKC").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);   // ignores hidden spaces, hyphens, dots
-    const excluded = (n) => { const w = words(n); return CHAMP_EXCLUDE.some(x => words(x).every(t => w.includes(t))); };
-    const champ = R.byT.find(p => !excluded(p.name)) || { name: "-", total: 0 };
+    const champ = R.byT.find(p => !champExcluded(p.name)) || { name: "-", total: 0 };
     const t8 = (list, key, max, mid) => list.slice(0, 8).map((p, i) => `<tr class="${i === 0 ? "top1" : ""}"><td class="rank">${i + 1}</td><td>${esc(p.name)}</td><td>${bar(p[key], max)}</td><td class="n">${mid(p)}</td><td class="n score">${f1(p[key])}</td></tr>`).join("");
     el.innerHTML = `
     <div class="kpis"><div class="kpi"><span class="v">${R.cases.filter(c => c.counted).length}</span><span class="l">Cases raised</span></div>
@@ -839,12 +855,228 @@ $("#exportBtn").addEventListener("click", async () => {
   try { await downloads.save({ filename: name, data: blob }); msg.textContent = "Saved. Excel recalculates all scores when the file opens."; }
   catch (e) { msg.textContent = e && e.code === "declined" ? "Download cancelled." : e && e.code === "rate_limited" ? "A download prompt is already open." : "Downloads aren't available here."; }
 });
-window.__hsse = { buildXlsx, engine: () => R };   // used for self-checks
+// ---------------- ARCHIVE & ANALYSIS (Claude version: stored with the db capability) ----------------
+const PLANTS = [["IBRI-IPP", "IBRI IPP"], ["IBRI-PV", "IBRI-PV"]];
+const plantName = (id) => (PLANTS.find(p => p[0] === id) || [id, id])[1];
+const monthLabel = (m) => { if (!/^\d{4}-\d{2}$/.test(m || "")) return ""; const [y, mo] = m.split("-").map(Number); return new Date(y, mo - 1, 1).toLocaleString("en-GB", { month: "long", year: "numeric" }); };
+const monthShort = (m) => { if (!/^\d{4}-\d{2}$/.test(m || "")) return m; const [y, mo] = m.split("-").map(Number); return new Date(y, mo - 1, 1).toLocaleString("en-GB", { month: "short", year: "2-digit" }); };
+const RAW_CHUNK = 60000;
+let db = null, aUser = null, canWrite = false;
+let arch = { docs: {}, loaded: false, error: "" };
+let aPlant = store.get("aPlant", "IBRI-IPP"), aPeriod = "all", pendingConfirm = "";
+const pctTxt = (n, d) => d ? Math.round(n / d * 100) + "%" : "–";
+
+function updateSite() {
+  const lab = [plant ? plantName(plant) : "", monthLabel(month)].filter(Boolean).join(" - ");
+  if (lab) { site = lab; store.set("site", site); $("#site").value = site; }
+}
+$("#plantSel").value = plant; $("#monthSel").value = month;
+$("#plantSel").addEventListener("change", e => { plant = e.target.value; store.set("plant", plant); updateSite(); renderResults(); renderSaveBtn(); });
+$("#monthSel").addEventListener("change", e => { month = e.target.value; store.set("month", month); updateSite(); renderResults(); renderSaveBtn(); });
+
+// ----- what one archived month keeps
+function monthSnapshot() {
+  const S = R.S, cc = R.cases.filter(c => c.counted), ac = R.actions.filter(a => a.counted);
+  const best = {};
+  for (const c of R.cases) { const k = lc(c.no); if (!best[k] || c.wRow > best[k].w) best[k] = { w: c.wRow, m: c.main }; }
+  const cause = {}; for (const c of cc) { const m = best[lc(c.no)].m; cause[m] = (cause[m] || 0) + 1; }
+  const n = (arr, f) => arr.filter(f).length;
+  const stats = {
+    cases: cc.length, actions: ac.length, swa: n(cc, c => c.swa > 0), nm: n(cc, c => lc(c.type) === "near-miss"),
+    el: { L: n(cc, c => c.fin.L === 1), H: n(cc, c => c.fin.H === 1), C: n(cc, c => c.fin.C === 1), R: n(cc, c => c.fin.R === 1), att: n(cc, c => c.attPts > 0) },
+    ia: { none: n(cc, c => c.iaWhy === "-No value-"), temp: n(cc, c => c.iaWhy === "temporary"), perm: n(cc, c => c.iaWhy === "permanent"), other: n(cc, c => String(c.iaWhy).startsWith("neither")) },
+    cause, hazardChecks: n(cc, c => c.hFlag),
+    act: { onTime: n(ac, a => lc(a.due).includes("within")), late: n(ac, a => lc(a.due).includes("after")), evid: n(ac, a => a.ev > 0), longText: n(ac, a => a.lp > 0), matchNo: n(ac, a => lc(a.matchIn) === "no") },
+    casePts: cc.reduce((s, c) => s + c.total, 0), caseMax: cc.length * R.caseMax, actPts: ac.reduce((s, a) => s + a.total, 0), actMax: ac.length * R.actMax
+  };
+  const people = R.byT.map((p, i) => ({ name: p.name, rank: i + 1, cases: p.B, actions: p.E, caseQ: p.D, actQ: p.G, qp: p.K, quality: p.L, credits: p.credits,
+    quantity: p.qns, init: p.init === "" ? null : p.init, initPts: p.ip, ai: p.I, swa: p.swaN, nm: p.nm, total: p.total }));
+  const champ = R.byT.find(p => !champExcluded(p.name));
+  return { plant, month, label: monthLabel(month), savedAt: new Date().toISOString(), weights: { q: S.w_qual, n: S.w_quan, i: S.w_init },
+           champion: champ ? { name: champ.name, total: champ.total } : null, stats, people };
+}
+
+// ----- save / open / delete
+function renderSaveBtn() {
+  const b = $("#saveArchBtn"); if (!b) return;
+  b.hidden = !(db && canWrite && R && R.people.length && !raw.sample);
+  const id = plant && month ? plant + "_" + month : "";
+  b.textContent = id && arch.docs[id] ? `Update ${plantName(plant)} · ${monthShort(month)} in archive` : "Save month to archive";
+}
+async function saveMonth(force) {
+  const msg = $("#saveMsg");
+  if (!plant || !month) { msg.textContent = "Choose the plant and the month in Step 1 first."; return; }
+  const id = plant + "_" + month, old = arch.docs[id];
+  if (old && !force) {
+    msg.innerHTML = `${esc(plantName(plant))} · ${esc(monthLabel(month))} is already in the archive (saved ${esc(new Date(old.savedAt).toLocaleDateString("en-GB"))}). <button type="button" id="saveForce" class="primary">Replace it</button> <button type="button" id="saveCancel">Cancel</button>`;
+    $("#saveForce").addEventListener("click", () => saveMonth(true)); $("#saveCancel").addEventListener("click", () => { msg.textContent = ""; });
+    return;
+  }
+  msg.textContent = "Saving…";
+  try {
+    const summary = monthSnapshot();
+    const blob = JSON.stringify({ raw: { cases: raw.cases, actions: raw.actions }, rv, cfg });
+    const parts = Math.ceil(blob.length / RAW_CHUNK) || 1;
+    for (let i = 0; i < parts; i++) await db.collection("archraw").doc(id + ".p" + i).set({ s: blob.slice(i * RAW_CHUNK, (i + 1) * RAW_CHUNK) });
+    for (let i = parts; i < ((old && old.rawParts) || 0); i++) await db.collection("archraw").doc(id + ".p" + i).delete();
+    summary.rawParts = parts;
+    await db.collection("archive").doc(id).set(summary);
+    msg.textContent = `Saved ${plantName(plant)} · ${monthLabel(month)} to the archive.`;
+  } catch (e) {
+    msg.textContent = e && e.code === "quota_exceeded" ? "The archive is full. Delete an old month and try again." : e && e.code === "invalid_argument" ? "You can view the archive but not save to it." : "Couldn't save. Check your connection and try again.";
+  }
+}
+async function openMonth(id) {
+  const d = arch.docs[id]; if (!d) return;
+  try {
+    let s = ""; for (let i = 0; i < (d.rawParts || 0); i++) { const p = await db.collection("archraw").doc(id + ".p" + i).get(); if (!p.exists) throw new Error("missing"); s += p.data().s; }
+    const o = JSON.parse(s);
+    raw = { cases: o.raw.cases, actions: o.raw.actions }; rv = o.rv || { cases: {}, actions: {}, people: {} }; if (o.cfg) cfg = Object.assign(defaultCfg(), o.cfg);
+    plant = d.plant; month = d.month; store.set("plant", plant); store.set("month", month); $("#plantSel").value = plant; $("#monthSel").value = month; updateSite();
+    saveRaw(); saveRv(); saveCfg(); renderAll(); go("results");
+  } catch (e) { const m = $("#archMsg"); if (m) m.textContent = "Couldn't open this month's data."; }
+}
+async function deleteMonth(id) {
+  const d = arch.docs[id]; if (!d) return;
+  try {
+    await db.collection("archive").doc(id).delete();
+    for (let i = 0; i < (d.rawParts || 0); i++) await db.collection("archraw").doc(id + ".p" + i).delete();
+    aPeriod = "all"; pendingConfirm = "";
+  } catch (e) { const m = $("#archMsg"); if (m) m.textContent = "Couldn't delete this month."; }
+}
+
+// ----- analysis
+function aggregate(docs) {
+  const t = { months: docs.length, cases: 0, actions: 0, swa: 0, nm: 0, el: { L: 0, H: 0, C: 0, R: 0, att: 0 }, ia: { none: 0, temp: 0, perm: 0, other: 0 }, cause: {},
+              hazardChecks: 0, act: { onTime: 0, late: 0, evid: 0, longText: 0, matchNo: 0 }, casePts: 0, caseMax: 0, actPts: 0, actMax: 0 };
+  for (const d of docs) {
+    const s = d.stats || {};
+    for (const k of ["cases", "actions", "swa", "nm", "hazardChecks", "casePts", "caseMax", "actPts", "actMax"]) t[k] += Number(s[k]) || 0;
+    for (const g of ["el", "ia", "act"]) for (const k of Object.keys(t[g])) t[g][k] += Number((s[g] || {})[k]) || 0;
+    for (const [k, v] of Object.entries(s.cause || {})) t.cause[k] = (t.cause[k] || 0) + (Number(v) || 0);
+  }
+  return t;
+}
+const FOCUS = [
+  ["cases", t => t.cases - t.el.R, "Cases without a recommendation", "Ask reporters to end every case with what should be done (repair, remove, barricade, train)."],
+  ["cases", t => t.cases - t.el.C, "Cases without the potential loss", "Coach reporters to state what could happen: injury, damage, fire, spill or downtime."],
+  ["cases", t => t.cases - t.el.H, "Cases where the hazard is not clearly described", "Name the hazard itself (trip, fall from height, electric shock, chemical exposure), not only the defect."],
+  ["cases", t => t.cases - t.el.L, "Cases without a clear location", "Include the exact area, block or equipment tag in every case."],
+  ["cases", t => t.cases - t.el.att, "Cases without a photo", "Attach a photo to every case; it also earns the attachment point."],
+  ["cases", t => t.ia.none + t.ia.other, "Immediate action missing or not labelled", "Write the action taken on the spot and start it with “Temporary:” or “Permanent:”."],
+  ["cases", t => t.cause["Not selected"] || 0, "Potential cause not selected", "Select the potential cause in Synergi; “Not selected” earns only 1 of 10 points."],
+  ["actions", t => t.act.late, "Actions closed after the due date", "Follow up open actions weekly with their owners and escalate before the due date."],
+  ["actions", t => t.actions - t.act.evid, "Actions closed without evidence", "Attach a photo or document when closing every action."],
+  ["actions", t => t.actions - t.act.longText, "Action text too short (75 letters or less)", "Describe what was done, where and by whom; “Done” is not enough."],
+  ["actions", t => t.act.matchNo, "Actions that don't fully match what was required", "Check the closure against every part of the action required before closing."]
+];
+function focusList(t) {
+  return FOCUS.map(([base, f, label, advice]) => { const d = t[base], v = Math.max(0, f(t)); return { label, advice, n: v, d, p: d ? v / d : 0, base }; })
+    .filter(x => x.d > 0).sort((a, b) => b.p - a.p);
+}
+function cumulativePeople(docs) {
+  const m = new Map();
+  for (const d of docs) for (const p of d.people || []) {
+    const k = lc(p.name); const o = m.get(k) || { name: p.name, months: 0, cases: 0, actions: 0, qpSum: 0, total: 0, champs: 0 };
+    o.months++; o.cases += p.cases || 0; o.actions += p.actions || 0; o.qpSum += p.qp || 0; o.total += p.total || 0;
+    if (d.champion && lc(d.champion.name) === k) o.champs++;
+    m.set(k, o);
+  }
+  return [...m.values()].sort((a, b) => b.total - a.total);
+}
+function renderArchive() {
+  const el = $("#view-archive"); if (!el) return;
+  if (!db) { el.innerHTML = `<div class="panel empty">The archive is kept in the Claude version of this page.</div>`; return; }
+  if (arch.error) { el.innerHTML = `<div class="banner error">${esc(arch.error)}</div>`; return; }
+  if (!arch.loaded) { el.innerHTML = `<div class="panel empty">Loading the archive…</div>`; return; }
+  const all = Object.entries(arch.docs).map(([id, d]) => Object.assign({ id }, d)).filter(d => d.plant === aPlant).sort((a, b) => String(a.month).localeCompare(String(b.month)));
+  if (aPeriod !== "all" && !all.some(d => d.id === aPeriod)) aPeriod = "all";
+  const sel = aPeriod === "all" ? all : all.filter(d => d.id === aPeriod);
+  const one = aPeriod !== "all" ? sel[0] : null;
+  const head = `<div class="panel"><div class="card-head"><h2>Archive &amp; analysis</h2><span class="small muted">${canWrite ? "Only the owner can save or delete months." : "View only."}</span></div>
+    <div class="row">${PLANTS.map(([id, n]) => `<button type="button" class="${aPlant === id ? "primary" : ""}" data-aplant="${id}">${n}</button>`).join("")}
+    <label class="field" for="aPeriod" style="margin-left:auto">Period<select id="aPeriod" class="inp"><option value="all" ${aPeriod === "all" ? "selected" : ""}>All months (cumulative)</option>${all.slice().reverse().map(d => `<option value="${esc(d.id)}" ${aPeriod === d.id ? "selected" : ""}>${esc(d.label || d.month)}</option>`).join("")}</select></label></div>
+    <span class="small muted" id="archMsg" role="status"></span></div>`;
+  if (!all.length) {
+    el.innerHTML = head + `<div class="panel empty">No months saved for ${esc(plantName(aPlant))} yet. Score a month in Steps 1–3 with ${esc(plantName(aPlant))} selected, then press <b>Save month to archive</b> in Step 3.</div>`;
+    wireArchive(); return;
+  }
+  const t = aggregate(sel), fl = focusList(t), top = fl[0];
+  const cq = t.caseMax ? t.casePts / t.caseMax : 0, aq = t.actMax ? t.actPts / t.actMax : 0;
+  const kpi = (v, l) => `<div class="kpi"><span class="v">${v}</span><span class="l">${l}</span></div>`;
+  let champTile;
+  if (one) champTile = `<div class="kpi champ"><span class="l">Monthly HSSE Champion · ${esc(one.label || one.month)}</span><span class="v">${esc(one.champion ? one.champion.name : "-")}</span><span class="l">${one.champion ? f1(one.champion.total) + " / 100" : ""}</span></div>`;
+  else { const cp = cumulativePeople(sel).find(p => !champExcluded(p.name)); champTile = `<div class="kpi champ"><span class="l">Leader so far · ${all.length} month${all.length > 1 ? "s" : ""}</span><span class="v">${esc(cp ? cp.name : "-")}</span><span class="l">${cp ? f1(cp.total) + " points in total" : ""}</span></div>`; }
+  const finding = top && top.p > 0 ? `<p class="lede" style="font-size:17px"><b>Main gap${one ? "" : " so far"}:</b> ${esc(top.label.toLowerCase())}: <b>${Math.round(top.p * 100)}%</b> (${top.n} of ${top.d} ${top.base}). ${esc(top.advice)}</p>` : "";
+  const focusRows = fl.map((x, i) => `<tr><td>${i < 3 && x.p > 0 ? `<span class="pill bad">Focus</span>` : ""}</td><td><b>${esc(x.label)}</b><br><span class="small muted">${esc(x.advice)}</span></td>
+      <td style="min-width:120px"><div class="bar"><i style="width:${Math.round(x.p * 100)}%;background:${i < 3 && x.p > 0 ? "var(--bad)" : "var(--accent)"}"></i></div></td><td class="n score">${Math.round(x.p * 100)}%</td><td class="n small muted">${x.n} / ${x.d}</td></tr>`).join("");
+  const causes = Object.entries(t.cause).sort((a, b) => b[1] - a[1]); const cmax = Math.max(1, ...causes.map(c => c[1]));
+  const causeRows = causes.map(([k, v]) => `<tr><td>${esc(k)}</td><td style="min-width:140px"><div class="bar"><i style="width:${v / cmax * 100}%"></i></div></td><td class="n">${v}</td><td class="n small muted">${pctTxt(v, t.cases)}</td></tr>`).join("");
+  let peopleCard;
+  if (one) peopleCard = `<div class="card"><div class="card-head"><h2>Ranking · ${esc(one.label || one.month)}</h2><span class="small muted">As saved on ${esc(new Date(one.savedAt).toLocaleDateString("en-GB"))}</span></div><div class="tbl"><table><thead><tr><th>#</th><th>Person</th><th class="n">Cases</th><th class="n">Actions</th><th class="n">Quality</th><th class="n">Quantity</th><th class="n">Initiative</th><th class="n">Total</th></tr></thead><tbody>
+      ${(one.people || []).map(p => `<tr class="${one.champion && lc(one.champion.name) === lc(p.name) ? "top1" : ""}"><td class="rank">${p.rank}</td><td>${esc(p.name)}</td><td class="n">${p.cases}</td><td class="n">${p.actions}</td><td class="n">${f1(p.quality)}</td><td class="n">${f1(p.quantity)}</td><td class="n">${p.init == null ? "–" : p.init}</td><td class="n score">${f1(p.total)}</td></tr>`).join("")}</tbody></table></div></div>`;
+  else { const cp = cumulativePeople(sel); peopleCard = `<div class="card"><div class="card-head"><h2>All months · people</h2><span class="small muted">Total = sum of monthly total scores. Quality = average monthly quality %.</span></div><div class="tbl"><table><thead><tr><th>#</th><th>Person</th><th class="n">Months</th><th class="n">Cases</th><th class="n">Actions</th><th class="n">Avg quality</th><th class="n">Times champion</th><th class="n">Total points</th></tr></thead><tbody>
+      ${cp.map((p, i) => `<tr><td class="rank">${i + 1}</td><td>${esc(p.name)}</td><td class="n">${p.months}</td><td class="n">${p.cases}</td><td class="n">${p.actions}</td><td class="n">${pct1(p.qpSum / p.months)}</td><td class="n">${p.champs || ""}</td><td class="n score">${f1(p.total)}</td></tr>`).join("")}</tbody></table></div></div>`; }
+  const monthRows = all.map(d => { const s = d.stats || {}, f = focusList(aggregate([d]))[0];
+    return `<tr><td><button type="button" class="linkish" data-aopen="${esc(d.id)}">${esc(d.label || d.month)}</button></td><td>${esc(d.champion ? d.champion.name : "-")}</td><td class="n">${s.cases || 0}</td><td class="n">${s.actions || 0}</td><td class="n">${s.swa || 0}</td><td class="n">${s.nm || 0}</td>
+      <td class="n">${pctTxt(s.casePts, s.caseMax)}</td><td class="n">${pctTxt(s.actPts, s.actMax)}</td><td class="small">${f && f.p > 0 ? esc(f.label) + " (" + Math.round(f.p * 100) + "%)" : "–"}</td></tr>`; }).join("");
+  const tools = one && canWrite ? `<div class="panel"><div class="row"><b>${esc(one.label || one.month)} · ${esc(plantName(aPlant))}</b>
+      <button type="button" data-areopen="${esc(one.id)}">Open in Steps 1–3 (review or download Excel)</button>
+      ${pendingConfirm === "del:" + one.id ? `<span class="small">Delete this month from the archive for everyone?</span><button type="button" class="primary" data-adelyes="${esc(one.id)}">Yes, delete</button><button type="button" data-adelno="1">Cancel</button>`
+        : pendingConfirm === "open:" + one.id ? `<span class="small">This replaces the data now loaded in Steps 1–3.</span><button type="button" class="primary" data-aopenyes="${esc(one.id)}">Open it</button><button type="button" data-adelno="1">Cancel</button>`
+        : `<button type="button" data-adel="${esc(one.id)}">Delete month</button>`}</div></div>` : "";
+  el.innerHTML = head + tools + finding + `
+    <div class="kpis">${kpi(one ? 1 : t.months, one ? "Month" : "Months archived")}${kpi(t.cases, "Cases raised")}${kpi(t.actions, "Actions closed")}${kpi(t.swa + " · " + t.nm, "SWA · near-misses")}${champTile}</div>
+    <div class="grid2">
+      <div class="card"><div class="card-head"><h2>Case quality</h2><span class="score">${pct1(cq)}</span></div>${bar(cq, 1)}<p class="small muted">Points earned on cases ÷ maximum possible (${t.casePts} of ${t.caseMax}).</p></div>
+      <div class="card"><div class="card-head"><h2>Action quality</h2><span class="score">${pct1(aq)}</span></div>${bar(aq, 1)}<p class="small muted">Points earned on closed actions ÷ maximum possible (${t.actPts} of ${t.actMax}).</p></div>
+    </div>
+    <div class="card"><div class="card-head"><h2>Where to focus</h2><span class="small muted">Share of cases or actions that lost points, largest gap first.</span></div><div class="tbl"><table><tbody>${focusRows}</tbody></table></div></div>
+    <div class="grid2">
+      <div class="card"><div class="card-head"><h2>What we are finding</h2><span class="small muted">Main potential cause of each case</span></div><div class="tbl"><table><tbody>${causeRows}</tbody></table></div></div>
+      <div class="card"><div class="card-head"><h2>Immediate action &amp; closure</h2></div><div class="tbl"><table><tbody>
+        <tr><td>Immediate action: permanent</td><td class="n">${t.ia.perm}</td><td class="n small muted">${pctTxt(t.ia.perm, t.cases)}</td></tr>
+        <tr><td>Immediate action: temporary</td><td class="n">${t.ia.temp}</td><td class="n small muted">${pctTxt(t.ia.temp, t.cases)}</td></tr>
+        <tr><td>Immediate action written, not labelled</td><td class="n">${t.ia.other}</td><td class="n small muted">${pctTxt(t.ia.other, t.cases)}</td></tr>
+        <tr><td>No immediate action</td><td class="n">${t.ia.none}</td><td class="n small muted">${pctTxt(t.ia.none, t.cases)}</td></tr>
+        <tr><td>Actions closed on time</td><td class="n">${t.act.onTime}</td><td class="n small muted">${pctTxt(t.act.onTime, t.actions)}</td></tr>
+        <tr><td>Actions closed late</td><td class="n">${t.act.late}</td><td class="n small muted">${pctTxt(t.act.late, t.actions)}</td></tr>
+      </tbody></table></div></div>
+    </div>
+    ${peopleCard}
+    <div class="card"><div class="card-head"><h2>Month by month · ${esc(plantName(aPlant))}</h2><span class="small muted">Click a month to open it.</span></div><div class="tbl"><table><thead><tr><th>Month</th><th>Champion</th><th class="n">Cases</th><th class="n">Actions</th><th class="n">SWA</th><th class="n">Near-miss</th><th class="n">Case quality</th><th class="n">Action quality</th><th>Main gap</th></tr></thead><tbody>${monthRows}</tbody></table></div></div>`;
+  wireArchive();
+}
+function wireArchive() {
+  const el = $("#view-archive");
+  el.querySelectorAll("[data-aplant]").forEach(b => b.addEventListener("click", () => { aPlant = b.dataset.aplant; store.set("aPlant", aPlant); aPeriod = "all"; pendingConfirm = ""; renderArchive(); }));
+  const ps = $("#aPeriod"); if (ps) ps.addEventListener("change", () => { aPeriod = ps.value; pendingConfirm = ""; renderArchive(); });
+  el.querySelectorAll("[data-aopen]").forEach(b => b.addEventListener("click", () => { aPeriod = b.dataset.aopen; pendingConfirm = ""; renderArchive(); window.scrollTo({ top: 0 }); }));
+  el.querySelectorAll("[data-areopen]").forEach(b => b.addEventListener("click", () => { pendingConfirm = "open:" + b.dataset.areopen; renderArchive(); }));
+  el.querySelectorAll("[data-aopenyes]").forEach(b => b.addEventListener("click", () => { pendingConfirm = ""; openMonth(b.dataset.aopenyes); }));
+  el.querySelectorAll("[data-adel]").forEach(b => b.addEventListener("click", () => { pendingConfirm = "del:" + b.dataset.adel; renderArchive(); }));
+  el.querySelectorAll("[data-adelyes]").forEach(b => b.addEventListener("click", () => deleteMonth(b.dataset.adelyes)));
+  el.querySelectorAll("[data-adelno]").forEach(b => b.addEventListener("click", () => { pendingConfirm = ""; renderArchive(); }));
+}
+$("#saveArchBtn").addEventListener("click", () => saveMonth(false));
+(async () => {
+  if (!inClaude) return;
+  try { db = await window.claude.use("db"); } catch (e) { db = null; }
+  if (!db) return;
+  try { aUser = await window.claude.use("user"); canWrite = aUser ? !!(await aUser.isOwner()) : true; } catch (e) { canWrite = true; }
+  document.querySelector('[data-step="archive"]').hidden = false;
+  db.collection("archive").onSnapshot(snap => { const o = {}; snap.docs.forEach(d => { if (d.exists) o[d.id] = d.data(); }); arch.docs = o; arch.loaded = true; renderArchive(); renderSaveBtn(); },
+    () => { arch.error = "The archive couldn't be loaded. Reload the page to try again."; renderArchive(); });
+  renderArchive(); renderSaveBtn();
+  if (view === "archive") go("archive");
+})();
+
+window.__hsse = { buildXlsx, engine: () => R, snapshot: () => monthSnapshot(), aggregate, focusList };   // used for self-checks
 
 // ---------------- boot ----------------
 if (!raw.cases && !raw.actions) { raw = sampleRaw(); rv = { cases: {}, actions: { "9006-1": { match: "No" } }, people: {} }; }
 renderAll();
-go(["load", "review", "results", "criteria"].includes(view) ? view : "load");
+go(["load", "review", "results", "criteria"].includes(view) ? view : "load");   // archive opens once the archive has loaded
 })();
 </script>
 
